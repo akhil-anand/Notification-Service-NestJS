@@ -13,6 +13,8 @@ RUN npm run build
 FROM build AS production-deps
 RUN npm prune --omit=dev --ignore-scripts --no-audit
 FROM base AS runtime
+ARG SOURCE_URL=https://github.com/akhil-anand/Notification-Service-NestJS
+LABEL org.opencontainers.image.source=$SOURCE_URL
 ENV NODE_ENV=production
 COPY --from=production-deps /app/node_modules ./node_modules
 COPY --from=build /app/package.json ./

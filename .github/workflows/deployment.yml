@@ -27,7 +27,8 @@ jobs:
         with:
           name: coverage
           path: lcov.info
-      - run: docker compose build api migrate
+      - name: Build images with repository metadata
+        run: docker compose build --build-arg "SOURCE_URL=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" api migrate
       - run: docker compose up -d --no-build --wait --wait-timeout 120
       - run: curl -fsS http://localhost:3100/health && curl -fsS http://localhost:3100/api-json > /dev/null
       - run: node --env-file=.env test/smoke.js
@@ -57,10 +58,15 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - run: |
+      - name: Publish verified image to GHCR
+        run: |
           docker load -i image.tar.gz
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           for tag in "$GITHUB_SHA" latest; do
             docker tag notification-service:local "$image:$tag"
-            docker push "$image:$tag"
+            echo "Publishing $image:$tag"
+            if ! docker push "$image:$tag"; then
+              echo "::error::Push failed for $image:$tag. For a registry denial, check package settings > Manage Actions access and grant $GITHUB_REPOSITORY Write access."
+              exit 1
+            fi
           done
