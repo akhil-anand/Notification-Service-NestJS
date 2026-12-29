@@ -1,0 +1,8 @@
+*
+!package*.json
+!prisma.config.js
+!prisma/
+!src/
+!scripts/
+**/*.ts
+.env*

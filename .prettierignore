@@ -1,0 +1,12 @@
+node_modules
+dist
+coverage
+.agents
+.husky
+package-lock.json
+AGENTS.md
+backendFlow
+*.ts
+*.log
+.worker-health
+.env*

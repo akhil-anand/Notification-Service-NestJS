@@ -1,0 +1,66 @@
+name: Deployment
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HUSKY: '0'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run setup
+      - run: npm run lint && npm run format:check
+      - run: npm audit --audit-level=high
+      - run: npm run build
+      - run: docker compose up -d --wait postgres redis
+      - run: npm run db:migrate && npm run db:seed
+      - run: npm run test:cov && npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: lcov.info
+      - run: docker compose build api migrate
+      - run: docker compose up -d --no-build --wait --wait-timeout 120
+      - run: curl -fsS http://localhost:3100/health && curl -fsS http://localhost:3100/api-json > /dev/null
+      - run: node --env-file=.env test/smoke.js
+      - run: docker save notification-service:local | gzip > image.tar.gz
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: verified-image
+          path: image.tar.gz
+          retention-days: 1
+      - if: always()
+        run: docker compose down -v
+  publish:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: verified-image
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: |
+          docker load -i image.tar.gz
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          for tag in "$GITHUB_SHA" latest; do
+            docker tag notification-service:local "$image:$tag"
+            docker push "$image:$tag"
+          done

@@ -1,0 +1,22 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Recipient {
+  id String @id @db.VarChar(80)
+  notifications Notification[]
+}
+
+model Notification {
+  id String @id
+  recipientId String @db.VarChar(80)
+  recipient Recipient @relation(fields: [recipientId], references: [id], onDelete: Restrict)
+  message String @db.Text
+  createdAt DateTime @db.Timestamptz(3)
+  deliveredAt DateTime @default(now()) @db.Timestamptz(3)
+  @@index([recipientId, createdAt(sort: Desc), id(sort: Desc)])
+}
