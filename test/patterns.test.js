@@ -42,3 +42,44 @@ test('worker observer logs identifiers without message contents', () => {
   );
   assert.equal(JSON.stringify(events).includes('private'), false);
 });
+
+import { dependencyProbe } from '../src/health.js';
+test('concurrent probes share work and retry after failure', async () => {
+  let calls = 0;
+  const probe = dependencyProbe(
+    { $queryRawUnsafe: async () => 1 },
+    {
+      ping: async () => {
+        if (++calls === 1) throw new Error('offline');
+      },
+    },
+  );
+  const first = probe();
+  assert.equal(first, probe());
+  await assert.rejects(first, /offline/);
+  await Promise.all([probe(), probe()]);
+  await probe();
+  assert.equal(calls, 3);
+});
+test('delivery logs correlate retries and measure latency', () => {
+  const worker = new EventEmitter();
+  const events = [];
+  const record = (fields) => events.push(fields);
+  observeDelivery(worker, { debug: record, info: record });
+  const job = {
+    id: '2',
+    data: { requestId: 'req', message: 'private' },
+    timestamp: 1,
+    processedOn: 21,
+    finishedOn: 31,
+    attemptsMade: 2,
+    opts: { attempts: 4 },
+  };
+  worker.emit('active', job);
+  worker.emit('completed', job, { inserted: false });
+  assert.equal(events[0].requestId, 'req');
+  assert.equal(events[1].durationMs, 10);
+  assert.equal(events[1].ageMs, 30);
+  assert.equal(events[1].inserted, false);
+  assert.ok(!JSON.stringify(events).includes('private'));
+});

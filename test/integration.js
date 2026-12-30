@@ -31,6 +31,7 @@ test('HTTP to Redis to PostgreSQL, including concurrent redelivery', async () =>
   try {
     const {
       body: { id },
+      headers,
     } = await http
       .post('/notifications')
       .set('X-API-Key', key)
@@ -49,7 +50,11 @@ test('HTTP to Redis to PostgreSQL, including concurrent redelivery', async () =>
     }
     assert.equal((await status()).body.state, 'completed');
     const job = await queue.getJob(id);
-    await Promise.all([deliver(db, job), deliver(db, job)]);
+    assert.equal(job.data.requestId, headers['x-request-id']);
+    assert.deepEqual(await Promise.all([deliver(db, job), deliver(db, job)]), [
+      { inserted: false },
+      { inserted: false },
+    ]);
     const { body } = await http
       .get('/notifications/inbox/' + recipient)
       .set('X-API-Key', key)

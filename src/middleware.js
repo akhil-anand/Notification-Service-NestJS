@@ -20,7 +20,14 @@ export class ErrorFilter {
     const req = http.getRequest();
     const known = error instanceof HttpException;
     const status = known ? error.getStatus() : 503;
-    if (status >= 500) req.log.error({ type: error.name }, 'Request failed');
+    const fields = {
+      requestId: req.id,
+      route: req.route?.path,
+      status,
+      type: error.name,
+    };
+    if (status >= 500) req.log.error(fields, 'Request failed');
+    else req.log.warn(fields, 'Request rejected');
     http
       .getResponse()
       .status(status)
@@ -35,6 +42,12 @@ export function middleware(app, options) {
   app.use(
     pinoHttp({
       level: options.level,
+      customProps: () => ({ component: 'api' }),
+      customSuccessObject: (req, res, fields) => ({
+        ...fields,
+        route: req.route?.path,
+        requestId: req.id,
+      }),
       genReqId(req, res) {
         const id = randomUUID();
         res.setHeader('X-Request-ID', id);

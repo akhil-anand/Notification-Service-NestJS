@@ -8,8 +8,14 @@ export function controller(service, accounts) {
     health() {
       return service.health();
     }
-    create(req) {
-      return service.create(authenticate(accounts, req), req.body);
+    async create(req) {
+      const job = await service.create(
+        authenticate(accounts, req),
+        req.body,
+        req.id,
+      );
+      req.log.info({ requestId: req.id, jobId: job.id }, 'Notification queued');
+      return job;
     }
     status(req) {
       return service.status(authenticate(accounts, req), req.params.id);

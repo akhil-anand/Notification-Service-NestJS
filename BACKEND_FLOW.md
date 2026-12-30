@@ -43,12 +43,12 @@ sequenceDiagram
     participant D as PostgreSQL
     C->>A: POST /notifications with X-API-Key
     A->>A: Rate limit, authenticate, validate and check scope
-    A->>Q: Add job with UUID
+    A->>Q: Add job with UUID and request ID
     Q-->>A: Job accepted
     A-->>C: 202 with id
     W->>Q: Claim next job
     Q-->>W: Recipient and message
-    W->>D: Upsert recipient and message in one transaction
+    W->>D: Insert missing recipient and notification atomically
     D-->>W: Commit
     W->>Q: Acknowledge completion
     C->>A: GET /notifications/{id}
@@ -77,6 +77,49 @@ stateDiagram-v2
 Each worker processes up to five jobs concurrently. The first attempt runs immediately when a slot is free. Failures trigger delays of 1, 2 and 4 seconds. A worker crash after commit can cause a second execution. The primary key prevents that execution from creating a second message. Two independent POST requests create distinct IDs.
 
 A job waiting in Redis has no PostgreSQL row yet. Pending deliveries depend on Redis persistence. Monitor failed jobs and queue age separately from HTTP health. A successful delivery means the message reached the inbox, with no guarantee that the recipient read it.
+
+## Delivery tracing and database writes
+
+The API generates a request ID and returns it in X-Request-ID. The controller records the ID alongside the job ID after queue acceptance. The worker receives the request ID through BullMQ. Status checks and inbox reads have their own request IDs.
+
+```mermaid
+flowchart TD
+    J[Worker claims job] --> T[Begin transaction]
+    T --> R[Insert recipient if absent]
+    R --> N[Insert notification by job ID if absent]
+    N --> C{Committed?}
+    C -->|Yes| A[Acknowledge job]
+    C -->|Error| F[Report failure to BullMQ]
+    A --> L[Log inserted flag and timings]
+    F --> B{Attempts remaining?}
+    B -->|Yes| D[Backoff and retry same job ID]
+    D --> J
+    B -->|No| E[Failed job]
+```
+
+Both Prisma inserts use skipDuplicates. PostgreSQL resolves conflicts against the primary keys. An existing recipient needs no update, and a replay leaves the original message and timestamp intact. A commit followed by a lost acknowledgment can produce a successful replay with inserted=false. Two distinct job IDs still create two notifications.
+
+## Health checks
+
+```mermaid
+sequenceDiagram
+    participant A as First caller
+    participant B as Concurrent caller
+    participant H as Dependency probe
+    participant R as Redis
+    participant P as PostgreSQL
+    A->>H: Check readiness
+    par Check stores
+        H->>R: PING
+    and
+        H->>P: SELECT 1
+    end
+    B->>H: Join pending promise
+    H-->>A: Success or failure
+    H-->>B: Same outcome
+```
+
+The [dependency probe](src/health.js) uses the single-flight pattern. Each process shares a pending check and clears it on success or failure. The next request checks both stores again. Slow worker heartbeats skip overlapping ticks. Shutdown waits for the current heartbeat before closing connections and removing the heartbeat file.
 
 ## Design patterns in the delivery flow
 

@@ -83,6 +83,28 @@ Recipient IDs allow 1–80 ASCII letters, digits, underscores and hyphens. Messa
 
 For example, add a sender account with `role` set to `sender`, `recipient` set to `demo` and a new random `key` generated with `openssl rand -hex 32`. A reader can only read the assigned inbox. Admin keys can access all recipients. Restart after changing configuration. Use separate secrets per environment and TLS at the ingress. Never commit the local environment file.
 
+## Trace a notification
+
+The API prints the local service, Swagger and health URLs at startup. At the default port, open [Swagger](http://localhost:3100/api) or [health](http://localhost:3100/health). See the [backend flow](BACKEND_FLOW.md) for the request sequence and database model.
+
+Save the X-Request-ID response header or the id returned by POST /notifications. Search both processes using either value.
+
+```bash
+read -r -p "Request ID or job ID: " trace
+docker compose logs --since 30m --no-log-prefix api worker | grep -F -- "$trace"
+```
+
+| Log message                        | What to look for                                                                                                                     |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Notification queued                | Match requestId to jobId. A 202 confirms that Redis accepted the job.                                                                |
+| Delivery started                   | At debug level, ageMs shows the time since enqueue, including any retry delays.                                                      |
+| Delivered                          | durationMs measures the final attempt. ageMs includes queue time and earlier attempts. inserted=false means the row already existed. |
+| Delivery attempt failed            | Compare attempts with maxAttempts and check job status before resubmitting. A new POST creates another job.                          |
+| Worker lost job lock               | Check worker restarts, Redis connectivity and load. BullMQ can replay the same job.                                                  |
+| Request rejected or Request failed | Check the status, route template and requestId.                                                                                      |
+
+Set LOG_LEVEL=debug for attempt starts. Use info for normal operation. The application logs identifiers and timing without recording API keys, notification text or recipient values. Jobs queued before this update may have only a job ID.
+
 ## Operations and trade-offs
 
 - BullMQ retains up to 1,000 completed and 1,000 failed jobs. Redis uses AOF persistence. Back up Redis for pending jobs and PostgreSQL for delivered messages. There is no database outbox before queue acceptance.

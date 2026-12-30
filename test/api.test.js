@@ -23,7 +23,9 @@ const body = { recipient: 'demo', message: 'hello' };
 const queue = {
   add: async (name, data, opts) => {
     assert.equal(name, 'deliver');
-    assert.deepEqual(data, body);
+    const { requestId, ...payload } = data;
+    assert.match(requestId, /^[a-f0-9-]{36}$/);
+    assert.deepEqual(payload, body);
     assert.equal(opts.attempts, 4);
     return { id: opts.jobId };
   },
@@ -129,13 +131,15 @@ test('dependency errors are sanitized', async (t) => {
   assert.equal(res.body.requestId, res.headers['x-request-id']);
 });
 test('recipient and delivery share a transaction and stable key', async () => {
-  const upsert = (args) => args;
+  const createMany = (args) => args;
   const store = {
-    recipient: { upsert },
-    notification: { upsert },
+    recipient: { createMany },
+    notification: { createMany },
     $transaction: async ([recipient, job]) => {
-      assert.equal(recipient.where.id, job.create.recipientId);
-      assert.equal(job.where.id, 'job');
+      assert.equal(recipient.data[0].id, job.data[0].recipientId);
+      assert.equal(job.data[0].id, 'job');
+      assert.ok(recipient.skipDuplicates && job.skipDuplicates);
+      return [{ count: 1 }, { count: 1 }];
     },
   };
   await deliver(store, { id: 'job', timestamp: 10, data: body });

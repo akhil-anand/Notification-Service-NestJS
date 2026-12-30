@@ -23,11 +23,11 @@ export class NotificationsService {
   constructor(queue, messages, checkDependencies) {
     Object.assign(this, { queue, messages, checkDependencies });
   }
-  async create(account, body) {
+  async create(account, body, requestId) {
     const data = validate(payload, body);
     allow(account, 'sender', data.recipient);
     try {
-      return await this.queue.enqueue(data);
+      return await this.queue.enqueue({ ...data, requestId });
     } catch (cause) {
       throw new ServiceUnavailableException('Queue unavailable', { cause });
     }

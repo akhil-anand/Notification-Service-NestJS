@@ -11,22 +11,18 @@ export async function deliver(
   db,
   { id, timestamp, data: { recipient, message } },
 ) {
-  // The job ID stays stable across retries, including a crash after COMMIT.
-  await db.$transaction([
-    db.recipient.upsert({
-      where: { id: recipient },
-      create: { id: recipient },
-      update: { id: recipient },
+  // ON CONFLICT DO NOTHING avoids rewriting popular recipients on every job.
+  const [, result] = await db.$transaction([
+    db.recipient.createMany({
+      data: [{ id: recipient }],
+      skipDuplicates: true,
     }),
-    db.notification.upsert({
-      where: { id },
-      create: {
-        id,
-        recipientId: recipient,
-        message,
-        createdAt: new Date(timestamp),
-      },
-      update: {},
+    db.notification.createMany({
+      data: [
+        { id, recipientId: recipient, message, createdAt: new Date(timestamp) },
+      ],
+      skipDuplicates: true,
     }),
   ]);
+  return { inserted: result.count === 1 };
 }
